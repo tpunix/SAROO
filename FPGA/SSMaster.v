@@ -192,8 +192,12 @@ module SSMaster(
 			fsmc_cs <= 0;
 	end
 
-	// fsmc read/write sync
-	reg ale_set, ale_ack;
+	// fsmc read/write sync (2-stage synchronizer + rising-edge pulse)
+	reg ale_set;
+	(* preserve *) reg ale_sync;
+	(* preserve *) reg ale_ack;
+	reg ale_ack_d;
+
 	always @(posedge ale_ack or posedge ST_ALE)
 	begin
 		if(ale_ack==1)
@@ -202,14 +206,15 @@ module SSMaster(
 			ale_set <= 1;
 	end
 
-	//reg st_wr_start;
 	always @(posedge mclk)
 	begin
-		ale_ack <= ale_set;
-		//st_wr_start <= (ale_ack==1 && ST_WR==0);
+		ale_sync  <= ale_set;
+		ale_ack   <= ale_sync;
+		ale_ack_d <= ale_ack;
 	end
-	wire st_rd_start = (ale_ack==1 && ST_WR==1);
-	wire st_wr_start = (ale_ack==1 && ST_WR==0);
+	wire ale_pulse   = (ale_ack==1 && ale_ack_d==0);
+	wire st_rd_start = (ale_pulse && ST_WR==1);
+	wire st_wr_start = (ale_pulse && ST_WR==0);
 
 
 ///////////////////////////////////////////////////////
@@ -374,7 +379,7 @@ module SSMaster(
 	begin
 		st_reg_data_out <= 
 						(fsmc_addr[7:0]==8'h00)? 16'h5253 : // ID: "SR"
-						(fsmc_addr[7:0]==8'h02)? 16'h1206 : // ver: HW1.2 && SW0.6
+						(fsmc_addr[7:0]==8'h02)? 16'h1207 : // ver: HW1.2 && SW0.7
 						(fsmc_addr[7:0]==8'h04)? st_reg_ctrl :
 						(fsmc_addr[7:0]==8'h06)? st_reg_stat :
 						(fsmc_addr[7:0]==8'h08)? st_fifo_data_out :
@@ -463,8 +468,8 @@ module SSMaster(
 	wire ss_wr_start = (sscs_s4==1 && sscs_s3==0 && (SS_WR0==0 || SS_WR1==0));
 
 	assign SS_DATA =
-					(SS_RD==0 && SS_CS0==0)? ss_ram_data_out :
-					(SS_RD==0 && SS_CS1==0)? ss_cs1_data_out :
+					(SS_RD==0 &&   SS_CS0==0 )? ss_ram_data_out :
+					(SS_RD==0 &&   SS_CS1==0 )? ss_cs1_data_out :
 					(SS_RD==0 && ss_reg_cs==1)? ss_bcr_data_out :
 					(SS_RD==0 && ss_cdc_cs==1)? ss_cdc_data_out :
 					16'hzzzz;
@@ -488,10 +493,10 @@ module SSMaster(
 	// 10: RAM Cart: 1MBytes 
 	// 11: RAM Cart: 4MBytes 
 	wire[1:0] ss_cs0_type = ss_reg_ctrl[13:12];
-	wire[15:0] ss_cs1_data_out = (SS_ADDR[23:16]==8'hff && ss_cs0_type[1]==1)?
-									(
-										(ss_cs0_type[0]==0)? 16'hff5a : 16'hff5c
-									) : 16'hffff;
+	wire[15:0] ss_cs1_data_out =(SS_ADDR[23:1]==23'h7fffff && ss_cs0_type[1]==1)?
+								(
+									(ss_cs0_type[0]==0)? 16'hff5a : 16'hff5c
+								) : ss_ram_data_out;
 
 	wire[15:0] ss_reg_stat = {4'b0, fifo_full, fifo_usedw};
 
@@ -503,7 +508,7 @@ module SSMaster(
 	begin
 		ss_bcr_data_out <= 
 			(SS_ADDR[5:1]==5'b00_000)? 16'h5253 : // ID: "SR"
-			(SS_ADDR[5:1]==5'b00_001)? 16'h1206 : // ver: HW1.2 && SW0.6
+			(SS_ADDR[5:1]==5'b00_001)? 16'h1207 : // ver: HW1.2 && SW0.7
 			(SS_ADDR[5:2]==4'b00_01 )? ss_reg_ctrl :
 			(SS_ADDR[5:2]==4'b00_10 )? ss_reg_stat :
 			(SS_ADDR[5:1]==5'b00_110)? ss_reg_timer[31:16] :
@@ -682,7 +687,7 @@ module SSMaster(
 	// 02800000 - 03000000 :  8MB Free Space
 	// 03000000 - 04000000 : 16MB Free Space
 	// Saturn is BigEndian system
-	wire ss_ram_cs = ~SS_CS0;
+	wire ss_ram_cs = (SS_CS0==0 || (SS_CS1==0 && ss_cs0_type[1]==0));
 	//wire[25:0] ss_ram_addr = {2'b0, SS_ADDR};
 	wire[ 1:0] ss_mask = {SS_WR0,SS_WR1};
 	wire[15:0] ss_ram_din = {SS_DATA[7:0], SS_DATA[15:8]};
@@ -694,7 +699,7 @@ module SSMaster(
 	reg[25:0] ss_ram_addr;
 	always @(posedge mclk)
 	begin
-		ss_ram_addr[25] <= 1'b0;
+		ss_ram_addr[25] <= SS_CS0;
 		ss_ram_addr[24] <= st_reg_ctrl[12] & SS_SCLK;
 		ss_ram_addr[23:21] <= SS_ADDR[23:21];
 
