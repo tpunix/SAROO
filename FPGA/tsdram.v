@@ -1,4 +1,3 @@
-
 ///////////////////////////////////////////////////////
 // Module: Tiny SDRAM Controller                     //
 ///////////////////////////////////////////////////////
@@ -299,7 +298,8 @@ module tsdram(
 	end
 
 
-	reg[2:0] cl_count;
+	// cmd_dout 在 IOE 打拍 (FAST_INPUT_REGISTER)，data_valid 对应顺延 1 拍对齐
+	reg[3:0] cl_count;
 	reg data_valid;
 
 	always @(negedge reset or posedge clk)
@@ -308,11 +308,11 @@ module tsdram(
 			cl_count <= 0;
 		end else begin
 			if(m_state==M_READ) begin
-				cl_count <= 1;
-			end else if(cl_count==tCL+BL) begin
+				cl_count <= 4'd1;
+			end else if(cl_count==tCL+BL+1) begin
 				cl_count <= 0;
 			end else if(cl_count) begin
-				cl_count <= cl_count+1'b1;
+				cl_count <= cl_count+4'd1;
 			end
 		end
 	end
@@ -321,19 +321,18 @@ module tsdram(
 	begin
 		if(reset==0) begin
 			data_valid <= 0;
-		end else if (cl_count==tCL) begin
+		end else if (cl_count==tCL+1) begin
 			data_valid <= 1;
-		end else if (cl_count==tCL+BL) begin
+		end else if (cl_count==tCL+BL+1) begin
 			data_valid <= 0;
 		end
 	end
 
-//	reg[15:0] cmd_dout;
-//	always @(posedge clk)
-//	begin
-//		cmd_dout <= sd_din;
-//	end
-	wire[15:0] cmd_dout = sd_din;
+	reg[15:0] cmd_dout;
+	always @(posedge clk)
+	begin
+		cmd_dout <= sd_din;
+	end
 
 
 ///////////////////////////////////////////////////////
@@ -349,4 +348,3 @@ module tsdram(
 	assign sd_oe = m_oe;
 
 endmodule
-
